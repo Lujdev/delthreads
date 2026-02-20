@@ -153,6 +153,42 @@ export type Database = {
         };
         Relationships: [];
       };
+      manual_delete_runs: {
+        Row: {
+          id: string;
+          user_id: string;
+          account_id: string;
+          requested_count: number;
+          attempted_count: number;
+          deleted_count: number;
+          failure_count: number;
+          skipped_due_to_quota: number;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          account_id: string;
+          requested_count?: number;
+          attempted_count?: number;
+          deleted_count?: number;
+          failure_count?: number;
+          skipped_due_to_quota?: number;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          user_id?: string;
+          account_id?: string;
+          requested_count?: number;
+          attempted_count?: number;
+          deleted_count?: number;
+          failure_count?: number;
+          skipped_due_to_quota?: number;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
     };
     Views: Record<string, never>;
     Functions: Record<string, never>;
@@ -160,4 +196,3 @@ export type Database = {
     CompositeTypes: Record<string, never>;
   };
 };
-

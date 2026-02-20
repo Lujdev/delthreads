@@ -32,6 +32,10 @@ In Supabase project `delthreads` (`mjdbhgzpcyycynuchvzs`):
 
 In Meta Developer Dashboard for your Threads app:
 - Add valid OAuth redirect URI exactly as `META_REDIRECT_URI`.
+- If using Vercel, use `https://delthreads.vercel.app/api/threads/callback` and avoid typos in domain.
+- In Threads OAuth configuration, if save fails, also set:
+  - Deauthorize callback URL: `https://delthreads.vercel.app/deauthorize`
+  - Data deletion callback URL: `https://delthreads.vercel.app/data-deletion`
 - Ensure app mode/permissions allow your test account to authorize.
 - Ensure delete permission is available for your app and requested in scopes.
 - Reconnect Threads from dashboard after scope changes to refresh token permissions.
@@ -59,5 +63,6 @@ Test flow:
 - `Missing env var`: verify `.env.local` keys and restart `pnpm dev`.
 - `No Threads account connected`: finish OAuth once before running preview.
 - `Threads API error`: verify app permissions, test user access, and redirect URI exact match.
+- `Redirect URIs: specify OAuth redirect URI`: confirm callback is exact and saved as an item in Meta input (not plain text only).
 - Delete fails with permission error: confirm token includes `threads_delete`, then reconnect Threads.
 - No quota available: Threads allows max 100 deletions per rolling 24 hours per account.

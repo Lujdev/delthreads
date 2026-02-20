@@ -7,6 +7,7 @@ import {
   ThreadsApiError,
 } from "@/lib/meta/threads-api";
 import { resolveAccessTokenForAccount } from "@/lib/meta/token-store";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
 const DeletePayloadSchema = z.object({
@@ -18,6 +19,31 @@ type DeleteFailure = {
   message: string;
   status?: number;
 };
+
+async function logManualDeleteRun(params: {
+  userId: string;
+  accountId: string;
+  requestedCount: number;
+  attemptedCount: number;
+  deletedCount: number;
+  failureCount: number;
+  skippedDueToQuota: number;
+}) {
+  const admin = createAdminClient();
+  try {
+    await admin.from("manual_delete_runs").insert({
+      user_id: params.userId,
+      account_id: params.accountId,
+      requested_count: params.requestedCount,
+      attempted_count: params.attemptedCount,
+      deleted_count: params.deletedCount,
+      failure_count: params.failureCount,
+      skipped_due_to_quota: params.skippedDueToQuota,
+    });
+  } catch {
+    // Best-effort logging: avoid breaking delete flow if analytics write fails.
+  }
+}
 
 export async function POST(request: Request) {
   const supabase = await createClient();
@@ -69,6 +95,16 @@ export async function POST(request: Request) {
     const failures: DeleteFailure[] = [];
 
     if (!deleteTargets.length) {
+      await logManualDeleteRun({
+        userId: user.id,
+        accountId: account.id,
+        requestedCount: selectedIds.length,
+        attemptedCount: 0,
+        deletedCount: 0,
+        failureCount: 0,
+        skippedDueToQuota,
+      });
+
       return NextResponse.json(
         {
           requested: selectedIds.length,
@@ -130,6 +166,16 @@ export async function POST(request: Request) {
       };
     }
 
+    await logManualDeleteRun({
+      userId: user.id,
+      accountId: account.id,
+      requestedCount: selectedIds.length,
+      attemptedCount: deleteTargets.length,
+      deletedCount: deletedIds.length,
+      failureCount: failures.length,
+      skippedDueToQuota,
+    });
+
     return NextResponse.json({
       requested: selectedIds.length,
       attempted: deleteTargets.length,
@@ -155,4 +201,3 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
-

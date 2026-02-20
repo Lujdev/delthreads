@@ -61,6 +61,10 @@ export type ThreadsMedia = {
   is_quote_post?: boolean;
   quoted_post?: string;
   reposted_post?: string;
+  is_reply?: boolean;
+  replied_to?: {
+    id?: string;
+  };
   has_replies?: boolean;
   reply_audience?: string;
 };
@@ -192,7 +196,36 @@ export async function getThreadsMe(accessToken: string) {
 export async function listThreads(params: ListThreadsParams) {
   const url = new URL("https://graph.threads.net/v1.0/me/threads");
   const fields =
-    "id,text,media_type,timestamp,permalink,is_quote_post,quoted_post,reposted_post,has_replies,reply_audience";
+    "id,text,media_type,timestamp,permalink,is_quote_post,quoted_post,reposted_post,is_reply,replied_to,has_replies,reply_audience";
+
+  url.searchParams.set("fields", fields);
+  url.searchParams.set("limit", String(params.limit));
+  url.searchParams.set("access_token", params.accessToken);
+
+  if (params.after) {
+    url.searchParams.set("after", params.after);
+  }
+
+  if (params.since) {
+    url.searchParams.set("since", params.since);
+  }
+
+  if (params.until) {
+    url.searchParams.set("until", params.until);
+  }
+
+  const response = await fetch(url, {
+    method: "GET",
+    cache: "no-store",
+  });
+
+  return parseResponse<ThreadsListResponse>(response);
+}
+
+export async function listThreadsReplies(params: ListThreadsParams) {
+  const url = new URL("https://graph.threads.net/v1.0/me/replies");
+  const fields =
+    "id,text,media_type,timestamp,permalink,is_quote_post,quoted_post,reposted_post,is_reply,replied_to,has_replies,reply_audience";
 
   url.searchParams.set("fields", fields);
   url.searchParams.set("limit", String(params.limit));
