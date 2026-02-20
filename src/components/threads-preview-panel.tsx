@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { ExternalLink, Loader2, TriangleAlert } from "lucide-react";
 import toast from "react-hot-toast";
 
 type ItemKind = "publication" | "repost" | "reply";
@@ -74,17 +75,36 @@ type ThreadsPreviewPanelProps = {
 };
 
 const TAB_OPTIONS: Array<{ key: "all" | ItemKind; label: string }> = [
-  { key: "all", label: "Todo" },
-  { key: "publication", label: "Publicaciones" },
+  { key: "all", label: "All" },
+  { key: "publication", label: "Publications" },
   { key: "repost", label: "Reposts" },
-  { key: "reply", label: "Respuestas" },
+  { key: "reply", label: "Replies" },
 ];
 
 function formatDate(value?: string) {
-  if (!value) return "sin fecha";
+  if (!value) return "No date";
   const parsed = Date.parse(value);
   if (Number.isNaN(parsed)) return value;
   return new Date(parsed).toLocaleString();
+}
+
+function formatNumber(value: number) {
+  return new Intl.NumberFormat("en-US").format(value);
+}
+
+function formatShortDay(day: string) {
+  const parsed = Date.parse(day);
+  if (Number.isNaN(parsed)) return day;
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "2-digit",
+  }).format(new Date(parsed));
+}
+
+function kindLabel(kind: ItemKind) {
+  if (kind === "publication") return "Threads";
+  if (kind === "repost") return "Repost";
+  return "Reply";
 }
 
 export function ThreadsPreviewPanel({ connected }: ThreadsPreviewPanelProps) {
@@ -99,6 +119,8 @@ export function ThreadsPreviewPanel({ connected }: ThreadsPreviewPanelProps) {
   const [onlyReposts, setOnlyReposts] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [activeTab, setActiveTab] = useState<"all" | ItemKind>("all");
+  const [pageSize, setPageSize] = useState(25);
+  const [currentPage, setCurrentPage] = useState(1);
 
   const [typeText, setTypeText] = useState(true);
   const [typeImage, setTypeImage] = useState(true);
@@ -128,15 +150,30 @@ export function ThreadsPreviewPanel({ connected }: ThreadsPreviewPanelProps) {
     return response.items.filter((item) => item.kind === activeTab);
   }, [activeTab, response]);
 
+  const totalPages = Math.max(1, Math.ceil(visibleItems.length / pageSize));
+  const currentPageSafe = Math.min(currentPage, totalPages);
+  const pageStartIndex = (currentPageSafe - 1) * pageSize;
+  const pagedItems = useMemo(
+    () => visibleItems.slice(pageStartIndex, pageStartIndex + pageSize),
+    [pageSize, pageStartIndex, visibleItems],
+  );
+
   const selectedCount = selectedIds.size;
   const selectedVisibleCount = useMemo(
     () => visibleItems.filter((item) => selectedIds.has(item.id)).length,
     [selectedIds, visibleItems],
   );
+  const selectedPageCount = useMemo(
+    () => pagedItems.filter((item) => selectedIds.has(item.id)).length,
+    [pagedItems, selectedIds],
+  );
+
   const quotaRemaining = response?.quota?.remaining ?? null;
   const quotaTotal = response?.quota?.total ?? null;
   const estimatedAllowedDeleteCount =
     quotaRemaining === null ? selectedCount : Math.min(selectedCount, quotaRemaining);
+
+  const selectedMediaCount = mediaTypes.length;
 
   const loadDeleteStats = useCallback(async () => {
     if (!connected) {
@@ -149,7 +186,7 @@ export function ThreadsPreviewPanel({ connected }: ThreadsPreviewPanelProps) {
       const result = await fetch("/api/threads/delete-stats?days=14", { method: "GET" });
       const payload = (await result.json()) as DeleteStatsResponse;
       if (!result.ok) {
-        throw new Error(payload.error || "No se pudo cargar historial de borrados.");
+        throw new Error(payload.error || "Failed to load delete stats.");
       }
       setDeleteStats(payload);
     } catch {
@@ -163,11 +200,26 @@ export function ThreadsPreviewPanel({ connected }: ThreadsPreviewPanelProps) {
     void loadDeleteStats();
   }, [loadDeleteStats]);
 
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [activeTab, pageSize]);
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
     if (!connected) {
-      toast.error("Conecta una cuenta de Threads primero.");
+      toast.error("Connect a Threads account first.");
+      return;
+    }
+
+    if (!selectedMediaCount) {
+      toast.error("Select at least one media type.");
       return;
     }
 
@@ -199,8 +251,9 @@ export function ThreadsPreviewPanel({ connected }: ThreadsPreviewPanelProps) {
       setResponse(payload);
       setSelectedIds(new Set(payload.items.map((item) => item.id)));
       setActiveTab("all");
+      setCurrentPage(1);
       setConfirmDelete(false);
-      toast.success(`Preview listo (${payload.totalMatched} coincidencias).`);
+      toast.success(`Preview ready (${payload.totalMatched} matched).`);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unexpected preview error.";
       toast.error(message);
@@ -213,22 +266,22 @@ export function ThreadsPreviewPanel({ connected }: ThreadsPreviewPanelProps) {
 
   async function deleteSelectedPosts() {
     if (!connected) {
-      toast.error("Conecta una cuenta de Threads primero.");
+      toast.error("Connect a Threads account first.");
       return;
     }
 
     if (!response) {
-      toast.error("Ejecuta preview antes de borrar.");
+      toast.error("Run preview before deleting.");
       return;
     }
 
     if (!confirmDelete) {
-      toast.error("Confirma la eliminacion antes de continuar.");
+      toast.error("Confirm permanent delete before continuing.");
       return;
     }
 
     if (!selectedCount) {
-      toast.error("No hay posts seleccionados.");
+      toast.error("No selected posts.");
       return;
     }
 
@@ -278,9 +331,9 @@ export function ThreadsPreviewPanel({ connected }: ThreadsPreviewPanelProps) {
       await loadDeleteStats();
 
       if ((payload.failures?.length ?? 0) > 0) {
-        toast(payload.message || "Borrado parcial completado.");
+        toast(payload.message || "Partial delete completed.");
       } else {
-        toast.success(`Eliminados ${payload.deleted} post(s).`);
+        toast.success(`Deleted ${payload.deleted} post(s).`);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unexpected delete error.";
@@ -322,68 +375,73 @@ export function ThreadsPreviewPanel({ connected }: ThreadsPreviewPanelProps) {
     });
   }
 
+  const latestSeries = (deleteStats?.series ?? []).slice(-3);
+
   return (
-    <section className="paper-card overflow-hidden rounded-3xl border border-border/70 p-6 md:p-7">
-      <div className="relative rounded-2xl border border-border/60 bg-background/70 p-5">
-        <div className="pointer-events-none absolute -top-20 right-0 h-56 w-56 rounded-full bg-primary/10 blur-3xl" />
-        <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+    <section id="threads-panel" className="space-y-8">
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 md:p-7">
+        <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h2 className="text-2xl font-bold tracking-tight">Eliminacion inteligente</h2>
-            <p className="text-sm text-muted-foreground">
-              Divide por publicaciones, reposts y respuestas. Carga hasta 1000 items por corrida.
+            <h2 className="text-2xl font-bold tracking-tight">Deletion task builder</h2>
+            <p className="mt-1 text-sm text-slate-500">
+              Configure filters, run preview, review the list and delete selected posts only.
             </p>
           </div>
-          {response?.quota ? (
-            <div className="rounded-xl border border-border/70 bg-background px-3 py-2 text-xs">
-              <p>
-                Cuota diaria: <strong>{response.quota.remaining}</strong> / {response.quota.total}
-              </p>
-            </div>
-          ) : null}
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+            {response?.quota ? (
+              <>
+                Daily quota: <strong>{response.quota.remaining}</strong> / {response.quota.total}
+              </>
+            ) : (
+              <>Quota data will appear after preview.</>
+            )}
+          </div>
         </div>
 
-        <form onSubmit={onSubmit} className="grid gap-3 md:grid-cols-4">
-          <label className="space-y-1 text-sm">
-            <span>Resultados objetivo</span>
-            <input
-              type="number"
-              min={1}
-              max={1000}
-              value={limit}
-              onChange={(event) => setLimit(Number(event.target.value))}
-              className="w-full rounded-xl border border-border bg-background px-3 py-2"
-            />
-          </label>
-          <label className="space-y-1 text-sm">
-            <span>Desde</span>
-            <input
-              type="date"
-              value={since}
-              onChange={(event) => setSince(event.target.value)}
-              className="w-full rounded-xl border border-border bg-background px-3 py-2"
-            />
-          </label>
-          <label className="space-y-1 text-sm">
-            <span>Hasta</span>
-            <input
-              type="date"
-              value={until}
-              onChange={(event) => setUntil(event.target.value)}
-              className="w-full rounded-xl border border-border bg-background px-3 py-2"
-            />
-          </label>
-          <label className="space-y-1 text-sm md:col-span-1">
-            <span>Texto contiene</span>
-            <input
-              type="text"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="keyword"
-              className="w-full rounded-xl border border-border bg-background px-3 py-2"
-            />
-          </label>
+        <form onSubmit={onSubmit} className="space-y-5">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+            <label className="space-y-1 text-sm">
+              <span className="font-medium text-slate-600">Target results</span>
+              <input
+                type="number"
+                min={1}
+                max={1000}
+                value={limit}
+                onChange={(event) => setLimit(Number(event.target.value))}
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 outline-none ring-blue-200 transition focus:ring-2"
+              />
+            </label>
+            <label className="space-y-1 text-sm">
+              <span className="font-medium text-slate-600">Since</span>
+              <input
+                type="date"
+                value={since}
+                onChange={(event) => setSince(event.target.value)}
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 outline-none ring-blue-200 transition focus:ring-2"
+              />
+            </label>
+            <label className="space-y-1 text-sm">
+              <span className="font-medium text-slate-600">Until</span>
+              <input
+                type="date"
+                value={until}
+                onChange={(event) => setUntil(event.target.value)}
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 outline-none ring-blue-200 transition focus:ring-2"
+              />
+            </label>
+            <label className="space-y-1 text-sm">
+              <span className="font-medium text-slate-600">Contains text</span>
+              <input
+                type="text"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="keyword"
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 outline-none ring-blue-200 transition focus:ring-2"
+              />
+            </label>
+          </div>
 
-          <div className="md:col-span-4 flex flex-wrap gap-2 text-xs">
+          <div className="flex flex-wrap gap-2 text-xs">
             {[
               [typeText, setTypeText, "TEXT"],
               [typeImage, setTypeImage, "IMAGE"],
@@ -395,166 +453,322 @@ export function ThreadsPreviewPanel({ connected }: ThreadsPreviewPanelProps) {
               <button
                 key={label as string}
                 type="button"
-                onClick={() => (setter as (cb: (value: boolean) => boolean) => void)((v) => !v)}
-                className={`rounded-full border px-3 py-1 transition ${enabled ? "bg-primary text-primary-foreground" : "bg-background"}`}
+                onClick={() => (setter as (cb: (value: boolean) => boolean) => void)((value) => !value)}
+                className={`rounded-full border px-3 py-1.5 transition ${
+                  enabled
+                    ? "border-blue-600 bg-blue-600 text-white"
+                    : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                }`}
               >
                 {label as string}
               </button>
             ))}
           </div>
 
-          <div className="md:col-span-4 flex flex-wrap items-center gap-4 text-sm">
-            <label className="inline-flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-4 text-sm">
+            <label className="inline-flex items-center gap-2 text-slate-600">
               <input
                 type="checkbox"
                 checked={onlyQuotes}
                 onChange={(event) => setOnlyQuotes(event.target.checked)}
+                className="h-4 w-4 rounded border-slate-300"
               />
-              Solo quote posts
+              Quote posts only
             </label>
-            <label className="inline-flex items-center gap-2">
+            <label className="inline-flex items-center gap-2 text-slate-600">
               <input
                 type="checkbox"
                 checked={onlyReposts}
                 onChange={(event) => setOnlyReposts(event.target.checked)}
+                className="h-4 w-4 rounded border-slate-300"
               />
-              Solo reposts
+              Reposts only
             </label>
             <button
               type="submit"
               disabled={loading || !connected}
-              className="inline-flex items-center justify-center rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex h-10 items-center justify-center rounded-md bg-blue-600 px-5 text-sm font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {loading ? "Cargando..." : "Run preview"}
+              {loading ? (
+                <span className="inline-flex items-center gap-2">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Running preview
+                </span>
+              ) : (
+                "Run preview"
+              )}
             </button>
           </div>
         </form>
-      </div>
+      </section>
 
-      <div className="mt-5 grid gap-3 md:grid-cols-4">
-        <article className="rounded-2xl border border-border/60 bg-background/70 p-4">
-          <p className="text-xs uppercase tracking-[0.12em] text-muted-foreground">Total borrado (14d)</p>
-          <p className="mt-2 text-2xl font-bold">{deleteStats?.totalDeleted ?? 0}</p>
-          <p className="mt-1 text-xs text-muted-foreground">{loadingStats ? "Actualizando..." : "Registro diario"}</p>
+      <section id="activity" className="grid gap-6 md:grid-cols-3">
+        <article>
+          <p className="text-sm font-medium text-slate-500">Total Threads</p>
+          <p className="mt-2 text-5xl font-extrabold tracking-tight">
+            {formatNumber(response?.totalFetched ?? 0)}
+          </p>
+          <p className="mt-1 text-sm text-slate-500">
+            {response ? `${formatNumber(response.totalMatched)} matched` : "Run preview to load"}
+          </p>
         </article>
-        {(deleteStats?.series ?? []).slice(-3).map((point) => (
-          <article key={point.day} className="rounded-2xl border border-border/60 bg-background/70 p-4">
-            <p className="text-xs uppercase tracking-[0.12em] text-muted-foreground">{point.day}</p>
-            <p className="mt-2 text-2xl font-bold">{point.deleted}</p>
-            <p className="mt-1 text-xs text-muted-foreground">eliminados</p>
-          </article>
-        ))}
-      </div>
+        <article>
+          <p className="text-sm font-medium text-slate-500">Deleted (14d)</p>
+          <p className="mt-2 text-5xl font-extrabold tracking-tight">
+            {formatNumber(deleteStats?.totalDeleted ?? 0)}
+          </p>
+          <p className="mt-1 text-sm text-slate-500">{loadingStats ? "Updating..." : "Manual delete runs"}</p>
+        </article>
+        <article>
+          <p className="text-sm font-medium text-slate-500">Pending</p>
+          <p className="mt-2 text-5xl font-extrabold tracking-tight">{formatNumber(selectedCount)}</p>
+          <p className="mt-1 text-sm text-slate-500">
+            {quotaRemaining !== null ? `${quotaRemaining} quota remaining` : "Quota shown after preview"}
+          </p>
+        </article>
+      </section>
 
-      {response ? (
-        <div className="mt-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-            <p className="text-muted-foreground">
-              fetched: {response.totalFetched} | matched: {response.totalMatched} | selected: {selectedCount}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {TAB_OPTIONS.map((option) => {
-                const count =
-                  option.key === "all"
-                    ? response.totalMatched
-                    : response.matchedBreakdown[option.key as ItemKind];
-                const active = activeTab === option.key;
-                return (
-                  <button
-                    key={option.key}
-                    type="button"
-                    onClick={() => setActiveTab(option.key)}
-                    className={`rounded-full border px-3 py-1 text-xs transition ${active ? "bg-primary text-primary-foreground" : "bg-background"}`}
+      {latestSeries.length > 0 ? (
+        <section className="grid gap-3 sm:grid-cols-3">
+          {latestSeries.map((point) => (
+            <article key={point.day} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
+                {formatShortDay(point.day)}
+              </p>
+              <p className="mt-2 text-2xl font-bold text-slate-900">{point.deleted}</p>
+              <p className="text-xs text-slate-500">deleted posts</p>
+            </article>
+          ))}
+        </section>
+      ) : null}
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 md:p-6">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-2xl font-bold tracking-tight">Recent Threads</h3>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={selectVisible}
+              className="rounded-md border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100"
+            >
+              Select visible
+            </button>
+            <button
+              type="button"
+              onClick={clearVisible}
+              className="rounded-md border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100"
+            >
+              Clear visible
+            </button>
+          </div>
+        </div>
+
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+          <p>
+            fetched {response?.totalFetched ?? 0} | matched {response?.totalMatched ?? 0} | selected{" "}
+            {selectedCount}
+          </p>
+          <p>
+            in view {visibleItems.length} | selected in view {selectedVisibleCount} | selected in page{" "}
+            {selectedPageCount}
+          </p>
+        </div>
+
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          {TAB_OPTIONS.map((option) => {
+            const count =
+              option.key === "all" ? response?.totalMatched ?? 0 : response?.matchedBreakdown[option.key] ?? 0;
+            const active = activeTab === option.key;
+            return (
+              <button
+                key={option.key}
+                type="button"
+                onClick={() => setActiveTab(option.key)}
+                className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                  active
+                    ? "border-blue-600 bg-blue-600 text-white"
+                    : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                {option.label} ({count})
+              </button>
+            );
+          })}
+        </div>
+
+        {response ? (
+          <>
+            <div className="overflow-x-auto">
+              <table className="min-w-[920px] w-full border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-100 text-left text-[11px] uppercase tracking-[0.12em] text-slate-400">
+                    <th className="py-3 pr-4 font-semibold">Date</th>
+                    <th className="py-3 pr-4 font-semibold">Platform</th>
+                    <th className="py-3 pr-4 font-semibold">Content Preview</th>
+                    <th className="py-3 pr-4 font-semibold">Status</th>
+                    <th className="py-3 text-right font-semibold">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pagedItems.map((item) => {
+                    const isSelected = selectedIds.has(item.id);
+                    return (
+                      <tr
+                        key={item.id}
+                        className="group border-b border-slate-100/90 text-sm transition-colors hover:bg-slate-50/70"
+                      >
+                        <td className="py-4 pr-4 text-slate-500">{formatDate(item.timestamp)}</td>
+                        <td className="py-4 pr-4 font-medium text-slate-900">{kindLabel(item.kind)}</td>
+                        <td className="max-w-[440px] py-4 pr-4 text-slate-600">
+                          <p className="truncate">{item.text || "(no text)"}</p>
+                          <p className="mt-1 text-xs uppercase tracking-[0.08em] text-slate-400">
+                            {item.media_type || "UNKNOWN"}
+                          </p>
+                        </td>
+                        <td className="py-4 pr-4">
+                          <span className="inline-flex items-center gap-2">
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                isSelected ? "bg-amber-500" : "bg-slate-400"
+                              }`}
+                            />
+                            <span className="text-sm text-slate-700">{isSelected ? "Pending" : "Ignored"}</span>
+                          </span>
+                        </td>
+                        <td className="py-4 text-right">
+                          <div className="inline-flex items-center gap-3">
+                            {item.permalink ? (
+                              <a
+                                href={item.permalink}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center text-slate-400 transition-colors hover:text-blue-600"
+                                aria-label={`Open thread ${item.id}`}
+                              >
+                                <ExternalLink className="h-4 w-4" />
+                              </a>
+                            ) : null}
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => toggleSelection(item.id)}
+                              className="h-4 w-4 rounded border-slate-300"
+                            />
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-slate-500">
+              <p>
+                Page {currentPageSafe} of {totalPages}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-2 text-xs">
+                  Per page
+                  <select
+                    value={pageSize}
+                    onChange={(event) => setPageSize(Number(event.target.value))}
+                    className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700"
                   >
-                    {option.label} ({count})
-                  </button>
-                );
-              })}
+                    <option value={25}>25</option>
+                    <option value={50}>50</option>
+                    <option value={100}>100</option>
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage(1)}
+                  disabled={currentPageSafe <= 1}
+                  className="rounded-md border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  First
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
+                  disabled={currentPageSafe <= 1}
+                  className="rounded-md border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
+                  disabled={currentPageSafe >= totalPages}
+                  className="rounded-md border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  Next
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage(totalPages)}
+                  disabled={currentPageSafe >= totalPages}
+                  className="rounded-md border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  Last
+                </button>
+              </div>
             </div>
+          </>
+        ) : (
+          <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-8 text-center">
+            <p className="text-sm text-slate-500">Run preview to load threads list and selection controls.</p>
           </div>
+        )}
+      </section>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/60 p-3 text-sm">
-            <p className="text-muted-foreground">
-              En vista: {visibleItems.length} | Seleccionados en vista: {selectedVisibleCount}
+      <section className="rounded-2xl border border-red-100 bg-red-50/70 p-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="inline-flex items-center gap-2 text-sm font-semibold text-red-700">
+              <TriangleAlert className="h-4 w-4" />
+              Danger zone
             </p>
-            <p className="text-xs text-muted-foreground">Mostrando {visibleItems.length} resultado(s) en esta lista.</p>
-            <div className="flex gap-2">
-              <button type="button" onClick={selectVisible} className="rounded-lg border border-border px-3 py-1">
-                Seleccionar vista
-              </button>
-              <button type="button" onClick={clearVisible} className="rounded-lg border border-border px-3 py-1">
-                Limpiar vista
-              </button>
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-destructive/30 bg-destructive/8 p-4">
-            <p className="text-sm font-semibold">Zona de borrado</p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Mantiene la cuota diaria de Threads (maximo 100 borrados por ventana movil de 24h).
+            <p className="mt-1 text-sm text-red-800/80">
+              Deletion is permanent and still capped by Threads official quota rules.
             </p>
-            <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-              <span>Seleccionados: {selectedCount}</span>
+            <div className="mt-3 flex flex-wrap gap-3 text-xs text-red-900/80">
+              <span>Selected: {selectedCount}</span>
               <span>
-                Permitidos ahora: {estimatedAllowedDeleteCount}
-                {quotaTotal !== null ? ` de ${quotaTotal}` : ""}
+                Allowed now: {estimatedAllowedDeleteCount}
+                {quotaTotal !== null ? ` of ${quotaTotal}` : ""}
               </span>
-              {quotaRemaining !== null ? <span>Quota restante: {quotaRemaining}</span> : null}
+              {quotaRemaining !== null ? <span>Remaining quota: {quotaRemaining}</span> : null}
             </div>
-            <label className="mt-3 inline-flex items-center gap-2 text-sm">
+          </div>
+          <div className="min-w-[220px]">
+            <label className="inline-flex items-center gap-2 text-sm text-red-900">
               <input
                 type="checkbox"
                 checked={confirmDelete}
                 onChange={(event) => setConfirmDelete(event.target.checked)}
+                className="h-4 w-4 rounded border-red-300"
               />
-              Entiendo que esta accion es permanente
+              I understand this action is permanent
             </label>
-            <div className="mt-3">
-              <button
-                type="button"
-                onClick={deleteSelectedPosts}
-                disabled={!confirmDelete || !selectedCount || deleting}
-                className="inline-flex items-center justify-center rounded-xl bg-destructive px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {deleting ? "Eliminando..." : "Eliminar seleccion"}
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={deleteSelectedPosts}
+              disabled={!confirmDelete || !selectedCount || deleting}
+              className="mt-3 inline-flex h-10 w-full items-center justify-center rounded-md bg-red-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-55"
+            >
+              {deleting ? (
+                <span className="inline-flex items-center gap-2">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Deleting...
+                </span>
+              ) : (
+                "Delete selection"
+              )}
+            </button>
           </div>
-
-          <ul className="space-y-2">
-            {visibleItems.map((item) => (
-              <li key={item.id} className="rounded-xl border border-border/80 bg-background/80 p-3">
-                <div className="flex items-start gap-3">
-                  <input
-                    type="checkbox"
-                    checked={selectedIds.has(item.id)}
-                    onChange={() => toggleSelection(item.id)}
-                    className="mt-1"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      <span className="rounded-full border border-border/70 px-2 py-0.5">{item.kind}</span>
-                      <span>{item.media_type || "UNKNOWN"}</span>
-                      <span>{formatDate(item.timestamp)}</span>
-                    </div>
-                    <p className="mt-1 text-sm">{item.text || "(no text)"}</p>
-                    {item.permalink ? (
-                      <a
-                        href={item.permalink}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="mt-1 inline-flex text-xs underline underline-offset-4"
-                      >
-                        Abrir post
-                      </a>
-                    ) : null}
-                  </div>
-                </div>
-              </li>
-            ))}
-          </ul>
         </div>
-      ) : null}
+      </section>
     </section>
   );
 }
